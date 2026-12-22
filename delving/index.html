@@ -86,7 +86,8 @@ footer a { color:var(--accent2); text-decoration:none; }
       </div>
     </div>
     <footer>
-      Data: verbatim quotes from 19 Delving threads (1,058 posts), last scraped <span id="scrape-date"></span>.
+      Data: verbatim quotes from 19 Delving threads (1,058 posts), last scraped <span id="scrape-date"></span>.<br>
+      <span id="intro-completions"></span>
       Built by <a href="https://github.com/holly-iq6000" target="_blank" rel="noopener">@holly-iq6000</a>.
       Questions link to the exact discussion posts.
     </footer>
@@ -114,6 +115,15 @@ footer a { color:var(--accent2); text-decoration:none; }
     <div class="callout" id="callout"></div>
     <div class="card"><h2>Participants</h2><div id="plist"></div></div>
     <div class="card"><h2>Proposals</h2><div id="rlist"></div></div>
+    <div class="card">
+      <h2>Share your result</h2>
+      <p id="share-line" style="margin-bottom:10px"></p>
+      <div class="btn-row">
+        <button class="btn" id="tweet-btn">Post on X</button>
+        <button class="btn secondary" id="copy-btn" onclick="copyShare()">Copy text &amp; link</button>
+      </div>
+      <p class="small" id="stats-line" style="margin-top:10px"></p>
+    </div>
     <div class="card">
       <h2>About the matches</h2>
       <p class="small">Match % is weighted by the importance you assigned each question. Full agreement on a question earns full credit; near-agreement earns half; opposed or distant positions earn none. Positions and proposals are scored from their publicly stated positions in the Delving threads. See <a href="https://github.com/holly-iq6000" target="_blank" rel="noopener">the data build</a> for the full stance derivation.</p>
@@ -320,11 +330,104 @@ function showResults() {
   });
   show('results');
   window.scrollTo(0, 0);
+  recordResult(tp, tr);
+  renderShare(tp, tr);
+  setTimeout(renderStatsPanel, 2500);
 }
 function hrefProfile(id) { return 'https://delvingbitcoin.org/u/' + id; }
 function hrefThread(id) {
   const e = DATA.proposals.find(function (x) { return x.id === id; });
   return e ? e.url : '#';
+}
+
+
+/* ===== share + anonymous result stats ===== */
+const ABACUS = 'https://abacus.jasoncameron.dev';
+const STATS_NS = /^(127\.0\.0\.1|localhost)$/.test(location.hostname) ? 'pinheadmz-delving-quiz-T2' : 'pinheadmz-delving-quiz';
+const SURVEY_URL = /^(127\.0\.0\.1|localhost)$/.test(location.hostname) ? 'https://pinheadmz.space/delving/' : (location.origin + location.pathname);
+let SHARE_TEXT = '';
+function abacusHit(key) {
+  fetch(ABACUS + '/hit/' + STATS_NS + '/' + key).catch(function () {});
+}
+function abacusGet(key, cb) {
+  fetch(ABACUS + '/get/' + STATS_NS + '/' + key)
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (j) { cb(j && j.value ? j.value : 0); })
+    .catch(function () { cb(0); });
+}
+function recordResult(tp, tr) {
+  try {
+    abacusHit('completions');
+    const keys = {};
+    DATA.questions.forEach(function (q) {
+      const a = ans[q.id];
+      if (!a) return;
+      keys[(a.i > 0 && a.o != null) ? 'w' + a.o + 'i' + a.i : 'w-none'] = 1;
+    });
+    Object.keys(keys).forEach(function (k) { abacusHit(k); });
+    if (tp && tp.pct != null) abacusHit('top-p-' + tp.id);
+    if (tr && tr.pct != null) abacusHit('top-r-' + tr.id);
+  } catch (e) {}
+}
+function encodeRFC3986(s) {
+  return encodeURIComponent(s).replace(/[!'()*]/g, function (c) { return '%' + c.charCodeAt(0).toString(16).toUpperCase(); });
+}
+function renderShare(tp, tr) {
+  const tpTxt = tp && tp.pct != null ? tp.name + ' (' + Math.round(tp.pct) + '%)' : '\u2014';
+  const trTxt = tr && tr.pct != null ? tr.name + ' (' + Math.round(tr.pct) + '%)' : '\u2014';
+  SHARE_TEXT = 'I match ' + tpTxt + ' and the ' + trTxt + ' proposal on the bitcoin cryptography upgrade survey. Where do you stand?';
+  const u = 'https://x.com/intent/tweet?text=' + encodeRFC3986(SHARE_TEXT) + '&url=' + encodeURIComponent(SURVEY_URL);
+  document.getElementById('tweet-btn').onclick = function () { window.open(u, '_blank', 'noopener'); };
+  document.getElementById('share-line').textContent =
+    'Your result: closest participant ' + tpTxt + ' \u00b7 closest proposal ' + trTxt + '.';
+}
+function copyShare() {
+  const t = SHARE_TEXT + ' ' + SURVEY_URL;
+  const btn = document.getElementById('copy-btn');
+  const done = function () { btn.textContent = 'Copied!'; setTimeout(function () { btn.textContent = 'Copy text & link'; }, 1800); };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(t).then(done, function () { fallbackCopy(t); done(); });
+  } else { fallbackCopy(t); done(); }
+}
+function fallbackCopy(t) {
+  const ta = document.createElement('textarea');
+  ta.value = t;
+  document.body.appendChild(ta);
+  ta.select();
+  try { document.execCommand('copy'); } catch (e) {}
+  document.body.removeChild(ta);
+}
+function showIntroStats() {
+  abacusGet('completions', function (n) {
+    document.getElementById('intro-completions').textContent = n > 0 ? n.toLocaleString() + ' people have taken this survey' : '';
+  });
+}
+function finishStats(elc, n, top) {
+  const best = function (arr) { arr.sort(function (a, b) { return b.v - a.v; }); return arr.length && arr[0].v ? arr[0] : null; };
+  const bp = best(top.p), br = best(top.r);
+  let line = n.toLocaleString() + (n === 1 ? ' person has' : ' people have') + ' completed this survey';
+  const bits = [];
+  if (bp) bits.push('most common participant match: ' + bp.name + ' (' + Math.round(100 * bp.v / n) + '%)');
+  if (br) bits.push('most common proposal match: ' + br.name + ' (' + Math.round(100 * br.v / n) + '%)');
+  elc.textContent = line + (bits.length ? ' \u00b7 ' + bits.join(', ') : '');
+}
+function renderStatsPanel() {
+  const elc = document.getElementById('stats-line');
+  abacusGet('completions', function (n) {
+    if (!n) { elc.textContent = ''; return; }
+    const top = {};
+    top.p = [];
+    top.r = [];
+    const gets = [];
+    DATA.participants.forEach(function (p) { gets.push(['top-p-' + p.id, function (v) { top.p.push({name: p.display || p.id, v: v}); }]); });
+    DATA.proposals.forEach(function (r) { gets.push(['top-r-' + r.id, function (v) { top.r.push({name: r.name, v: v}); }]); });
+    let remaining = gets.length;
+    gets.forEach(function (g, i) {
+      setTimeout(function () {
+        abacusGet(g[0], function (v) { g[1](v); if (--remaining === 0) finishStats(elc, n, top); });
+      }, 150 * i);
+    });
+  });
 }
 
 /* ===== boot ===== */
@@ -339,6 +442,7 @@ fetch('data.json').then(function (r) {
     d.proposals.length + ' proposals · sourced from ' + (m.posts || 0) + ' posts across ' +
     (m.threads || 0) + ' threads (scraped ' + (m.scraped || '?') + ')';
   document.getElementById('scrape-date').textContent = m.scraped || '?';
+  showIntroStats();
   document.getElementById('start-btn').disabled = false;
 }).catch(function (e) {
   const card = document.querySelector('#intro .card');
