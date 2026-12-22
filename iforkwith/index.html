@@ -34,6 +34,12 @@ h1 .orange { color:var(--accent); }
 .imp-row { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; }
 .imp-row .btn { background:var(--panel2); color:var(--text); border:1px solid var(--border); font-size:0.85em; padding:7px 14px; }
 .imp-row .btn.active { outline:2px solid var(--accent); }
+.mode-switch { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:2px 0 10px; }
+.mode-btn { background:var(--panel2); border:1px solid var(--border); color:var(--text); border-radius:12px; padding:14px 8px; cursor:pointer; text-align:center; }
+.mode-btn b { display:block; font-size:1.15em; margin-bottom:2px; color:var(--accent); }
+.mode-btn span { color:var(--muted); font-size:0.84em; display:block; }
+.mode-btn.active { outline:2px solid var(--accent); }
+.mode-btn.active span { color:var(--text); }
 .nav-row { display:flex; justify-content:space-between; gap:8px; margin-top:18px; }
 .qtext { font-size:1.12em; margin:6px 0 14px; }
 .qmeta { color:var(--muted); font-size:0.85em; margin-bottom:2px; }
@@ -65,6 +71,21 @@ blockquote .src a { color:var(--accent2); text-decoration:none; }
 .error { border-color:#f85149; color:#f85149; }
 footer { margin-top:30px; color:var(--muted); font-size:0.82em; }
 footer a { color:var(--accent2); text-decoration:none; }
+@media (max-width:600px) {
+  .card { padding:16px 14px; }
+  .callout { padding:12px 14px; }
+  .answer-grid { grid-template-columns:1fr; }
+  .answer-grid .btn { padding:11px 12px; font-size:0.95em; }
+  .imp-row { gap:6px; }
+  .imp-row .btn { padding:8px 10px; }
+  .nav-row .btn { flex:1; }
+  .mode-switch { grid-template-columns:1fr; }
+  .result-head { gap:6px; }
+  .rank { width:22px; font-size:0.9em; }
+  .pname { flex:1 1 auto; min-width:0; width:auto; font-size:0.9em; }
+  .pname a { display:inline-block; max-width:100%; overflow:hidden; text-overflow:ellipsis; vertical-align:bottom; }
+  .pct { width:44px; font-size:0.9em; }
+}
 </style>
 </head>
 <body>
@@ -80,15 +101,19 @@ footer a { color:var(--accent2); text-decoration:none; }
     <div class="card">
       <h2>How it works</h2>
       <p id="intro-stats" class="small">loading…</p>
-      <p>You'll see statements drawn from the debate among contributors to the leading cryptography-upgrade proposals for Bitcoin — Waystone, Hashstone, Hashcover, Stonehedge, and several others. For each statement you pick how much you agree or disagree, and how much the issue matters to you. The quiz computes a weighted compatibility match with the debate's key participants, and its leading upgrade proposals.</p>
+      <p id="intro-dev-copy" class="hidden">You'll see statements drawn from the debate among contributors to the leading cryptography-upgrade proposals for Bitcoin — Waystone, Hashstone, Hashcover, Stonehedge, and several others. For each statement you pick how much you agree or disagree, and how much the issue matters to you. The quiz computes a weighted compatibility match with the debate's key participants, and its leading upgrade proposals.</p>
+      <p id="intro-pleb-copy">Six plain-language questions from the debate about upgrading Bitcoin's cryptography. Just agree or disagree with each one, then see which proposal — and which people — you match. Want every detail? Switch to dev (deep).</p>
+      <div class="mode-switch">
+        <button class="mode-btn active" id="pleb-btn" onclick="setMode('pleb')"><b>pleb (simple)</b><span>6 core questions &middot; 2 minutes</span></button>
+        <button class="mode-btn" id="dev-btn" onclick="setMode('dev')"><b>dev (deep)</b><span>all 34 questions &middot; importance weighting</span></button>
+      </div>
       <div class="btn-row" style="margin-top:16px">
-        <button class="btn" id="start-btn" disabled onclick="startQuiz()">Start the quiz</button>
+        <button class="btn" id="start-btn" disabled onclick="startQuiz()">Take the simple quiz</button>
       </div>
     </div>
     <footer>
       Data: verbatim quotes from 19 Delving threads (1,058 posts), last scraped <span id="scrape-date"></span>.<br>
       <span id="intro-completions"></span>
-      Built by <a href="https://github.com/holly-iq6000" target="_blank" rel="noopener">@holly-iq6000</a>.
       Questions link to the exact discussion posts.
     </footer>
   </section>
@@ -126,7 +151,7 @@ footer a { color:var(--accent2); text-decoration:none; }
     </div>
     <div class="card">
       <h2>About the matches</h2>
-      <p class="small">Match % is weighted by the importance you assigned each question. Full agreement on a question earns full credit; near-agreement earns half; opposed or distant positions earn none. Positions and proposals are scored from their publicly stated positions in the Delving threads. See <a href="https://github.com/holly-iq6000" target="_blank" rel="noopener">the data build</a> for the full stance derivation.</p>
+      <p class="small">Match % compares your answers with each participant's and proposal's stated positions in the Delving threads; deep-mode questions are weighted by the importance you assigned. The simple quiz answers six core questions, weighted equally.</p>
     </div>
     <div class="btn-row"><button class="btn secondary" onclick="restart()">Retake</button></div>
   </section>
@@ -138,6 +163,24 @@ footer a { color:var(--accent2); text-decoration:none; }
 let DATA = null;
 let idx = 0;
 const ans = {};   /* qid -> {o: -2..2, i: 0..3} */
+let mode = 'pleb';
+/* pleb mode: the 6 majors, plain wording — still scored against the same real stances */
+const PLEB_QS = ['A3', 'B4', 'C1', 'D1', 'F2', 'H2'];
+const PLEB_TEXT = {
+  A3: 'Bitcoin should start moving to new cryptography now, not wait for more proof that things are broken.',
+  B4: 'Old ways of sending bitcoin must keep working forever, even if they become less safe.',
+  C1: 'The new transaction type should include a built-in kill switch, so it can be turned off if it turns out to be broken.',
+  D1: 'The upgrade should include a simple backup plan that protects bitcoin even from quantum computers.',
+  F2: 'The upgrade must be designed so that it can never be used to freeze or steal coins.',
+  H2: 'Bitcoin should give regular users one safe default, not a menu of technical choices.'
+};
+function plebQ(id) {
+  const q = DATA.questions.find(function (x) { return x.id === id; });
+  return {id: id, topic: q.topic, text: PLEB_TEXT[id], ref: q.ref};
+}
+function activeQs() {
+  return mode === 'pleb' ? PLEB_QS.map(plebQ) : DATA.questions;
+}
 
 const POSITION_LABELS = [
   {o: -2, label: 'Strongly<br>disagree'},
@@ -170,18 +213,22 @@ function stepCredit(o, p) {
   if (same && Math.abs(o - p) === 1) return 0.5;
   return 0;
 }
-function stanceOf(entity, qid, qIndex) {
+function stanceOf(entity, qid) {
   const s = entity.stance;
-  return Array.isArray(s) ? s[qIndex] : (s ? s[qid] : 0);
+  if (Array.isArray(s)) {
+    const qi = DATA.questions.findIndex(function (x) { return x.id === qid; });
+    return qi >= 0 ? s[qi] : 0;
+  }
+  return s ? (s[qid] || 0) : 0;
 }
 function computeMatches(entities, kind) {
   const rows = [];
   entities.forEach(function (e, eIdx) {
     let score = 0, wsum = 0;
-    DATA.questions.forEach(function (q, i) {
+    activeQs().forEach(function (q, i) {
       const a = ans[q.id];
       if (!a || a.i === 0) return;
-      const c = stepCredit(a.o, stanceOf(e, q.id, i));
+      const c = stepCredit(a.o, stanceOf(e, q.id));
       score += a.i * c;
       wsum += a.i;
     });
@@ -206,17 +253,29 @@ function el(tag, attrs, html) {
   if (html != null) e.innerHTML = html;
   return e;
 }
+function setMode(m) {
+  mode = m;
+  document.getElementById('pleb-btn').classList.toggle('active', m === 'pleb');
+  document.getElementById('dev-btn').classList.toggle('active', m === 'dev');
+  document.getElementById('intro-dev-copy').classList.toggle('hidden', m !== 'dev');
+  document.getElementById('intro-pleb-copy').classList.toggle('hidden', m !== 'pleb');
+  document.getElementById('start-btn').textContent = (m === 'pleb') ? 'Take the simple quiz' : 'Start the deep quiz';
+}
 function startQuiz() {
   idx = 0;
   renderQ();
   show('quiz');
 }
 function renderQ() {
-  const q = DATA.questions[idx];
-  document.getElementById('prog-fill').style.width = (100 * idx / DATA.questions.length) + '%';
-  document.getElementById('prog-text').textContent = 'Question ' + (idx + 1) + ' of ' + DATA.questions.length;
-  document.getElementById('q-topic').textContent = TOPIC_LABELS[q.topic] || q.topic;
+  const qs = activeQs();
+  const q = qs[idx];
+  document.getElementById('prog-fill').style.width = (100 * idx / qs.length) + '%';
+  document.getElementById('prog-text').textContent = 'Question ' + (idx + 1) + ' of ' + qs.length;
+  const qt = document.getElementById('q-topic');
+  qt.textContent = TOPIC_LABELS[q.topic] || q.topic;
+  qt.style.display = (mode === 'pleb') ? 'none' : '';
   document.getElementById('q-text').textContent = q.text;
+  document.getElementById('q-ref').parentElement.style.display = (mode === 'pleb') ? 'none' : '';
   const ref = document.getElementById('q-ref');
   ref.href = q.ref;
   ref.textContent = q.ref.replace('https://delvingbitcoin.org/', '');
@@ -228,6 +287,7 @@ function renderQ() {
     grid.appendChild(b);
   });
   const imps = document.getElementById('imps');
+  imps.style.display = (mode === 'pleb') ? 'none' : '';
   imps.innerHTML = 'How important is this to you? &nbsp;';
   const imp = cur ? cur.i : 1;
   IMPORTANCE.forEach(function (im) {
@@ -238,14 +298,14 @@ function renderQ() {
   updateNext();
 }
 function updateNext() {
-  const q = DATA.questions[idx];
-  const a = ans[q.id];
+  const qs = activeQs();
+  const a = ans[qs[idx].id];
   const ok = a && (a.i === 0 || a.o != null);
   document.getElementById('next-btn').disabled = !ok;
-  document.getElementById('next-btn').textContent = (idx === DATA.questions.length - 1) ? 'See results' : 'Next \u2192';
+  document.getElementById('next-btn').textContent = (idx === qs.length - 1) ? 'See results' : 'Next \u2192';
 }
 function pickPos(o) {
-  const qid = DATA.questions[idx].id;
+  const qid = activeQs()[idx].id;
   ans[qid] = {o: o, i: (ans[qid] && ans[qid].i) || 1};
   const grid = document.getElementById('answers');
   const btns = grid.getElementsByTagName('button');
@@ -254,7 +314,7 @@ function pickPos(o) {
   updateNext();
 }
 function pickImp(i) {
-  const qid = DATA.questions[idx].id;
+  const qid = activeQs()[idx].id;
   ans[qid] = {o: (ans[qid] && ans[qid].o) != null ? ans[qid].o : null, i: i};
   const imps = document.getElementById('imps');
   const btns = imps.getElementsByTagName('button');
@@ -263,7 +323,7 @@ function pickImp(i) {
   updateNext();
 }
 function nextQ() {
-  if (idx < DATA.questions.length - 1) { idx++; renderQ(); }
+  if (idx < activeQs().length - 1) { idx++; renderQ(); }
   else showResults();
 }
 function prevQ() {
@@ -359,7 +419,7 @@ function recordResult(tp, tr) {
   try {
     abacusHit('completions');
     const keys = {};
-    DATA.questions.forEach(function (q) {
+    activeQs().forEach(function (q) {
       const a = ans[q.id];
       if (!a) return;
       keys[(a.i > 0 && a.o != null) ? 'w' + a.o + 'i' + a.i : 'w-none'] = 1;
