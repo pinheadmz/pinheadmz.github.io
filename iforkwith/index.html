@@ -89,6 +89,9 @@ blockquote .src a { color:var(--accent2); text-decoration:none; }
 .error { border-color:#f85149; color:#f85149; }
 footer { margin-top:30px; color:var(--muted); font-size:0.82em; }
 footer a { color:var(--accent2); text-decoration:none; }
+.comp-card { border:1px dashed var(--accent); }
+.comp-line { margin:2px 0 8px; }
+.comp-line b { color:var(--accent); }
 @media (max-width:600px) {
   .card { padding:16px 14px; }
   .callout { padding:12px 14px; }
@@ -159,6 +162,7 @@ footer a { color:var(--accent2); text-decoration:none; }
     <div class="callout" id="callout"></div>
     <div class="card"><h2>Participants</h2><div id="plist"></div></div>
     <div class="card"><h2>Proposals</h2><div id="rlist"></div></div>
+    <div class="card comp-card"><h2>Compromise</h2><div id="compromise"></div></div>
     <div class="card">
       <h2>Share your result</h2>
       <p id="share-line" style="margin-bottom:10px"></p>
@@ -375,6 +379,85 @@ function barRow(rank, name, pct, href, detailsHTML) {
   }
   return wrap;
 }
+function findCompromise(rdata) {
+  const order = {hashstone: 0, waystone: 1};
+  const targets = DATA.proposals.filter(function (p) { return order[p.id] !== undefined; })
+    .sort(function (a, b) { return order[a.id] - order[b.id]; });
+  const answered = Object.keys(ans).filter(function (qid) {
+    const a = ans[qid];
+    return a && a.i > 0 && a.o != null;
+  });
+  for (let t = 0; t < targets.length; t++) {
+    const e = targets[t];
+    const base = rdata.find(function (r) { return r.id === e.id; });
+    if (!base || base.pct == null) continue;
+    if (rdata.length && rdata[0].id === e.id && rdata[0].pct != null) {
+      return {target: e, q: null, rank: 1, pct: base.pct, wasLeader: true};
+    }
+    const st = {};
+    answered.forEach(function (qid) { st[qid] = stanceOf(e, qid); });
+    const moves = [];
+    answered.forEach(function (qid) {
+      [-2, -1, 1, 2].forEach(function (o2) {
+        const a = ans[qid];
+        if (o2 === a.o) return;
+        const gain = a.i * (stepCredit(o2, st[qid]) - stepCredit(a.o, st[qid]));
+        if (gain <= 0) return;
+        moves.push({qid: qid, o2: o2, dist: Math.abs(o2 - a.o), gain: gain});
+      });
+    });
+    moves.sort(function (x, y) { return x.dist - y.dist || y.gain - x.gain; });
+    let hit = null;
+    for (let m = 0; m < moves.length && !hit; m++) {
+      const mv = moves[m];
+      const flipped = rdata.map(function (r) {
+        const ent = DATA.proposals.find(function (x) { return x.id === r.id; });
+        let score = 0, wsum = 0;
+        DATA.questions.forEach(function (qq) {
+          const a = ans[qq.id];
+          if (!a || a.i === 0) return;
+          const o = (qq.id === mv.qid) ? mv.o2 : a.o;
+          score += a.i * stepCredit(o, stanceOf(ent, qq.id));
+          wsum += a.i;
+        });
+        return {id: r.id, pct: wsum ? 100 * score / wsum : null};
+      });
+      flipped.sort(function (a, b) { return (b.pct || 0) - (a.pct || 0); });
+      const second = flipped.length > 1 ? (flipped[1].pct || 0) : -1;
+      if (flipped[0].id === e.id && (flipped[0].pct || 0) > second) {
+        hit = {mv: mv, rank: rdata.findIndex(function (r) { return r.id === e.id; }) + 1};
+      }
+    }
+    if (hit) {
+      const q2 = DATA.questions.find(function (x) { return x.id === hit.mv.qid; });
+      return {
+        target: e, q: q2, rank: hit.rank, pct: base.pct, wasLeader: false,
+        qtext: (mode === 'pleb' && PLEB_TEXT[q2.id]) ? PLEB_TEXT[q2.id] : q2.text
+      };
+    }
+  }
+  return null;
+}
+function renderCompromise(rdata) {
+  const box = document.getElementById('compromise');
+  if (!box) return;
+  const res = findCompromise(rdata);
+  if (!res) {
+    box.innerHTML = '<p class="small">No single change of mind would put Hashstone or Waystone at the top of your proposal matches.</p>';
+    return;
+  }
+  const tName = '<a href="' + hrefThread(res.target.id) + '" target="_blank" rel="noopener">' + (res.target.name || res.target.id) + '</a>';
+  let h;
+  if (res.wasLeader) {
+    h = '<p class="comp-line"><b>' + tName + '</b> is already your top proposal match \u2014 nothing to compromise on there.</p>';
+  } else {
+    h = '<p class="comp-line">If you change your mind about <b>&ldquo;' + res.qtext + '&rdquo;</b>, you&rsquo;d be in the ' + tName + ' camp.</p>';
+  }
+  h += '<p class="small">' + (res.target.author ? 'Proposal by ' + res.target.author + ' &mdash; ' : '') +
+       '<a href="' + hrefThread(res.target.id) + '" target="_blank" rel="noopener">source</a>' +
+       (res.wasLeader ? '' : ' &middot; currently your #' + res.rank + ' match at ' + Math.round(res.pct) + '%') + '.</p>';
+  box.innerHTML = h;
+}
 function showResults() {
   const pdata = computeMatches(DATA.participants, 'p');
   const rdata = computeMatches(DATA.proposals, 'r');
@@ -407,6 +490,7 @@ function showResults() {
     if (e.author) det += '<p class="small">Authors: ' + e.author + '</p>';
     rlist.appendChild(barRow(i + 1, r.name, r.pct, hrefThread(r.id), det));
   });
+  renderCompromise(rdata);
   show('results');
   window.scrollTo(0, 0);
   recordResult(tp, tr);
@@ -522,6 +606,8 @@ fetch('data.json').then(function (r) {
     (m.threads || 0) + ' threads (scraped ' + (m.scraped || '?') + ')';
   document.getElementById('scrape-date').textContent = m.scraped || '?';
   showIntroStats();
+  const devLbl = document.querySelector('#dev-btn span');
+  if (devLbl) devLbl.textContent = 'all ' + d.questions.length + ' questions \u00b7 importance weighting';
   document.getElementById('start-btn').disabled = false;
 }).catch(function (e) {
   const card = document.querySelector('#intro .card');
